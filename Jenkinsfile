@@ -33,8 +33,7 @@ pipeline {
                 checkout scm
             }
         }
-
-        // 2. Build Docker image
+        
         stage('Build Docker Image') {
             steps {
                 sh '''
@@ -49,7 +48,6 @@ pipeline {
             }
         }
 
-        // 3. Run Django tests
         stage('Run Tests') {
             steps {
                 sh '''
@@ -65,7 +63,7 @@ pipeline {
             }
         }
 
-        // 4. Docker Hub login
+       
         stage('Docker Login') {
             steps {
                 withCredentials([
@@ -86,7 +84,7 @@ pipeline {
             }
         }
 
-        // 5. Push image to Docker Hub
+       
         stage('Push to Docker Hub') {
             steps {
                 sh '''
@@ -101,7 +99,7 @@ pipeline {
             }
         }
 
-        // 6. Create namespace and apply Kubernetes resources
+        
         stage('Apply Kubernetes') {
             steps {
                 script {
