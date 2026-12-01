@@ -21,6 +21,7 @@ pipeline {
         K8S_DEPLOYMENT     = 'techstore-django'
         K8S_CONTAINER      = 'techstore'
         K8S_INIT_CONTAINER = 'migrate'
+        K8S_NAMESPACE      = 'techstore'
         KUBECONFIG         = '/var/lib/jenkins/.kube/config'
     }
 
@@ -75,16 +76,13 @@ pipeline {
                 }
 
                 sh '''
-                    IMAGE="$DOCKERHUB_USERNAME/$IMAGE_REPO:$IMAGE_TAG"
-
-                    kubectl get secret techstore-secrets >/dev/null 2>&1 || {
+                    kubectl get secret techstore-secrets \
+                        -n "$K8S_NAMESPACE" >/dev/null 2>&1 || {
                         echo "ERROR: Secret techstore-secrets not found."
                         exit 1
                     }
 
-                    sed -i "s|DOCKERHUB_USERNAME/techstore:v1|$IMAGE|g" k8s/django-deployment.yaml
-
-                    kubectl apply -f k8s/
+                    kubectl apply -f k8s/ -n "$K8S_NAMESPACE"
                 '''
             }
         }
@@ -96,7 +94,8 @@ pipeline {
 
                     kubectl set image deployment/$K8S_DEPLOYMENT \
                         $K8S_CONTAINER="$IMAGE" \
-                        $K8S_INIT_CONTAINER="$IMAGE"
+                        $K8S_INIT_CONTAINER="$IMAGE" \
+                        -n "$K8S_NAMESPACE"
                 '''
             }
         }
@@ -104,29 +103,39 @@ pipeline {
         stage('Rollout Status') {
             steps {
                 sh '''
-                    kubectl rollout status deployment/$K8S_DEPLOYMENT --timeout=300s
-                    kubectl get pods -l app=techstore-django -o wide
+                    kubectl rollout status deployment/$K8S_DEPLOYMENT \
+                        -n "$K8S_NAMESPACE" \
+                        --timeout=300s
+
+                    kubectl get pods -n "$K8S_NAMESPACE" -o wide
                 '''
             }
         }
     }
 
-    post{
+    post {
         success {
-            echo "Deployed ${IMAGE_REPO}:${IMAGE_TAG}"
+            echo "Deployment successful!"
+            echo "Image: ${DOCKERHUB_USERNAME}/${IMAGE_REPO}:${IMAGE_TAG}"
             echo "Open http://<EC2-public-IP>:30080"
         }
 
         failure {
             script {
                 if (env.DEPLOY_STARTED == 'true') {
-                    node {
-                        sh '''
-                            kubectl get pods -o wide || true
-                            kubectl describe deployment/$K8S_DEPLOYMENT | tail -n 30 || true
-                            kubectl logs deployment/$K8S_DEPLOYMENT --all-containers --tail=50 || true
-                        '''
-                    }
+                    sh '''
+                        echo "Checking Kubernetes resources..."
+
+                        kubectl get pods -n "$K8S_NAMESPACE" -o wide || true
+
+                        kubectl describe deployment/$K8S_DEPLOYMENT \
+                            -n "$K8S_NAMESPACE" | tail -n 30 || true
+
+                        kubectl logs deployment/$K8S_DEPLOYMENT \
+                            -n "$K8S_NAMESPACE" \
+                            --all-containers=true \
+                            --tail=50 || true
+                    '''
                 } else {
                     echo 'Pipeline failed before deployment. The running site was not changed.'
                 }
@@ -134,8 +143,7 @@ pipeline {
         }
 
         always {
-            node {
-                sh 'docker logout || true'
-            }
+            sh 'docker logout || true'
         }
     }
+}
