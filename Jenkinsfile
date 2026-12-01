@@ -13,7 +13,6 @@ pipeline {
     }
 
     environment {
-        DOCKER_CREDS       = credentials('docker')
         DOCKERHUB_USERNAME = 'pavinb'
         IMAGE_REPO         = 'techstore'
         IMAGE_TAG          = "v${BUILD_NUMBER}"
@@ -26,6 +25,7 @@ pipeline {
     }
 
     stages {
+
         stage('Checkout SCM') {
             steps {
                 checkout scm
@@ -36,7 +36,9 @@ pipeline {
             steps {
                 sh '''
                     IMAGE="$DOCKERHUB_USERNAME/$IMAGE_REPO:$IMAGE_TAG"
+
                     echo "Building $IMAGE"
+
                     docker build -t "$IMAGE" ./app
                 '''
             }
@@ -46,17 +48,27 @@ pipeline {
             steps {
                 sh '''
                     IMAGE="$DOCKERHUB_USERNAME/$IMAGE_REPO:$IMAGE_TAG"
-                    docker run --rm "$IMAGE" python manage.py test --noinput -v 2
+
+                    docker run --rm "$IMAGE" \
+                        python manage.py test --noinput -v 2
                 '''
             }
         }
 
         stage('Docker Login') {
             steps {
-                sh '''
-                    echo "$DOCKER_CREDS_PSW" | docker login \
-                        -u "$DOCKERHUB_USERNAME" --password-stdin
-                '''
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'docker',
+                        usernameVariable: 'DOCKER_USER',
+                        passwordVariable: 'DOCKER_PASS'
+                    )
+                ]) {
+                    sh '''
+                        echo "$DOCKER_PASS" | docker login \
+                            -u "$DOCKER_USER" --password-stdin
+                    '''
+                }
             }
         }
 
@@ -64,6 +76,7 @@ pipeline {
             steps {
                 sh '''
                     IMAGE="$DOCKERHUB_USERNAME/$IMAGE_REPO:$IMAGE_TAG"
+
                     docker push "$IMAGE"
                 '''
             }
@@ -114,6 +127,7 @@ pipeline {
     }
 
     post {
+
         success {
             echo "Deployment successful!"
             echo "Image: ${DOCKERHUB_USERNAME}/${IMAGE_REPO}:${IMAGE_TAG}"
@@ -123,9 +137,9 @@ pipeline {
         failure {
             script {
                 if (env.DEPLOY_STARTED == 'true') {
-                    sh '''
-                        echo "Checking Kubernetes resources..."
+                    echo "Deployment failed. Checking Kubernetes resources."
 
+                    sh '''
                         kubectl get pods -n "$K8S_NAMESPACE" -o wide || true
 
                         kubectl describe deployment/$K8S_DEPLOYMENT \
@@ -142,8 +156,8 @@ pipeline {
             }
         }
 
-        always {
-            sh 'docker logout || true'
+        cleanup {
+            echo 'Pipeline execution completed.'
         }
     }
 }
