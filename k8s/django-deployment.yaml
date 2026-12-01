@@ -22,7 +22,7 @@ spec:
     spec:
       initContainers:
         - name: migrate
-          image: DOCKERHUB_USERNAME/techstore:v1
+          image: pavinb/techstore:v1
           command:
             - sh
             - -c
