@@ -1,0 +1,12 @@
+apiVersion: v1MySQL. It outlives pod restarts and redeployments.
+kind: PersistentVolumeClaim
+metadata:
+  name: techstore-mysql-pvc
+  labels:
+    app: techstore-mysql
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 2Gi

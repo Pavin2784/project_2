@@ -1,0 +1,99 @@
+# The TechStore web application.
+# Names used by the Jenkinsfile (keep them identical in both places):
+#   deployment = techstore-django   container = techstore   init container = migrate
+#
+# DOCKERHUB_USERNAME below is replaced by the Jenkins pipeline (or by scripts/deploy-manual.sh)
+# with your real Docker Hub username before the manifest is applied.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: techstore-django
+  labels:
+    app: techstore-django
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0     # keep the old pod serving until the new one is ready
+  selector:
+    matchLabels:
+      app: techstore-django
+  template:
+    metadata:
+      labels:
+        app: techstore-django
+    spec:
+      initContainers:
+        # Controlled deployment step: wait for MySQL, apply migrations, load sample data, create admin.
+        # The app container only starts after this finishes successfully.
+        - name: migrate
+          image: DOCKERHUB_USERNAME/techstore:v1
+          command:
+            - sh
+            - -c
+            - python manage.py wait_for_db && python manage.py migrate --noinput && python manage.py seed_products && python manage.py ensure_superuser
+          env:
+            - { name: DB_HOST, value: techstore-mysql }
+            - { name: DB_PORT, value: "3306" }
+            - name: DB_NAME
+              valueFrom:
+                secretKeyRef: { name: techstore-secrets, key: MYSQL_DATABASE }
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef: { name: techstore-secrets, key: MYSQL_USER }
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: techstore-secrets, key: MYSQL_PASSWORD }
+            - name: DJANGO_SECRET_KEY
+              valueFrom:
+                secretKeyRef: { name: techstore-secrets, key: DJANGO_SECRET_KEY }
+            - name: DJANGO_SUPERUSER_USERNAME
+              valueFrom:
+                secretKeyRef: { name: techstore-secrets, key: DJANGO_SUPERUSER_USERNAME }
+            - name: DJANGO_SUPERUSER_EMAIL
+              valueFrom:
+                secretKeyRef: { name: techstore-secrets, key: DJANGO_SUPERUSER_EMAIL }
+            - name: DJANGO_SUPERUSER_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: techstore-secrets, key: DJANGO_SUPERUSER_PASSWORD }
+      containers:
+        - name: techstore
+          image: DOCKERHUB_USERNAME/techstore:v1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+          env:
+            - { name: DJANGO_DEBUG, value: "False" }
+            - { name: DJANGO_ALLOWED_HOSTS, value: "*" }   # tighten to your EC2 IP/domain if you like
+            - { name: DB_HOST, value: techstore-mysql }     # the MySQL Service name = Kubernetes service discovery
+            - { name: DB_PORT, value: "3306" }
+            - name: DB_NAME
+              valueFrom:
+                secretKeyRef: { name: techstore-secrets, key: MYSQL_DATABASE }
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef: { name: techstore-secrets, key: MYSQL_USER }
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: techstore-secrets, key: MYSQL_PASSWORD }
+            - name: DJANGO_SECRET_KEY
+              valueFrom:
+                secretKeyRef: { name: techstore-secrets, key: DJANGO_SECRET_KEY }
+          readinessProbe:       # only send traffic when the app can reach MySQL
+            httpGet: { path: /readyz/, port: 8000 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          livenessProbe:        # restart the container if the process hangs
+            httpGet: { path: /healthz/, port: 8000 }
+            initialDelaySeconds: 20
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 100m, memory: 192Mi }
+            limits: { memory: 512Mi }
