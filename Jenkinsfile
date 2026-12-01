@@ -111,7 +111,7 @@ pipeline {
         }
     }
 
-    post {
+    post{
         success {
             echo "Deployed ${IMAGE_REPO}:${IMAGE_TAG}"
             echo "Open http://<EC2-public-IP>:30080"
@@ -120,11 +120,13 @@ pipeline {
         failure {
             script {
                 if (env.DEPLOY_STARTED == 'true') {
-                    sh '''
-                        kubectl get pods -o wide || true
-                        kubectl describe deployment/$K8S_DEPLOYMENT | tail -n 30 || true
-                        kubectl logs deployment/$K8S_DEPLOYMENT --all-containers --tail=50 || true
-                    '''
+                    node {
+                        sh '''
+                            kubectl get pods -o wide || true
+                            kubectl describe deployment/$K8S_DEPLOYMENT | tail -n 30 || true
+                            kubectl logs deployment/$K8S_DEPLOYMENT --all-containers --tail=50 || true
+                        '''
+                    }
                 } else {
                     echo 'Pipeline failed before deployment. The running site was not changed.'
                 }
@@ -132,7 +134,8 @@ pipeline {
         }
 
         always {
-            sh 'docker logout || true'
+            node {
+                sh 'docker logout || true'
+            }
         }
     }
-}
