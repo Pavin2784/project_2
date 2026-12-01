@@ -21,33 +21,43 @@ pipeline {
         K8S_CONTAINER      = 'techstore'
         K8S_INIT_CONTAINER = 'migrate'
         K8S_NAMESPACE      = 'techstore'
+
         KUBECONFIG         = '/var/lib/jenkins/.kube/config'
     }
 
     stages {
 
+        // 1. Checkout source code
         stage('Checkout SCM') {
             steps {
                 checkout scm
             }
         }
 
+        // 2. Build Docker image
         stage('Build Docker Image') {
             steps {
                 sh '''
+                    set -e
+
                     IMAGE="$DOCKERHUB_USERNAME/$IMAGE_REPO:$IMAGE_TAG"
 
-                    echo "Building $IMAGE"
+                    echo "Building Docker image: $IMAGE"
 
                     docker build -t "$IMAGE" ./app
                 '''
             }
         }
 
+        // 3. Run Django tests
         stage('Run Tests') {
             steps {
                 sh '''
+                    set -e
+
                     IMAGE="$DOCKERHUB_USERNAME/$IMAGE_REPO:$IMAGE_TAG"
+
+                    echo "Running Django tests..."
 
                     docker run --rm "$IMAGE" \
                         python manage.py test --noinput -v 2
@@ -55,6 +65,7 @@ pipeline {
             }
         }
 
+        // 4. Docker Hub login
         stage('Docker Login') {
             steps {
                 withCredentials([
@@ -65,23 +76,32 @@ pipeline {
                     )
                 ]) {
                     sh '''
+                        set +x
+
                         echo "$DOCKER_PASS" | docker login \
-                            -u "$DOCKER_USER" --password-stdin
+                            -u "$DOCKER_USER" \
+                            --password-stdin
                     '''
                 }
             }
         }
 
+        // 5. Push image to Docker Hub
         stage('Push to Docker Hub') {
             steps {
                 sh '''
+                    set -e
+
                     IMAGE="$DOCKERHUB_USERNAME/$IMAGE_REPO:$IMAGE_TAG"
+
+                    echo "Pushing image: $IMAGE"
 
                     docker push "$IMAGE"
                 '''
             }
         }
 
+        // 6. Create namespace and apply Kubernetes resources
         stage('Apply Kubernetes') {
             steps {
                 script {
@@ -89,38 +109,104 @@ pipeline {
                 }
 
                 sh '''
+                    set -e
+
+                    echo "Checking Kubernetes connection..."
+
+                    kubectl cluster-info
+
+                    echo "Creating namespace..."
+
+                    kubectl apply -f k8s/namespace.yaml
+
+                    echo "Checking Kubernetes Secret..."
+
                     kubectl get secret techstore-secrets \
                         -n "$K8S_NAMESPACE" >/dev/null 2>&1 || {
                         echo "ERROR: Secret techstore-secrets not found."
+                        echo "Run scripts/create-secrets.sh on EC2 first."
                         exit 1
                     }
 
-                    kubectl apply -f k8s/ -n "$K8S_NAMESPACE"
+                    echo "Secret found successfully."
+
+                    echo "Applying Persistent Volume..."
+
+                    kubectl apply -f k8s/pv.yaml
+
+                    echo "Applying MySQL PVC..."
+
+                    kubectl apply -f k8s/mysql-pvc.yaml \
+                        -n "$K8S_NAMESPACE"
+
+                    echo "Applying MySQL Deployment..."
+
+                    kubectl apply -f k8s/mysql-deployment.yaml \
+                        -n "$K8S_NAMESPACE"
+
+                    echo "Applying Kubernetes Services..."
+
+                    kubectl apply -f k8s/services.yaml \
+                        -n "$K8S_NAMESPACE"
+
+                    echo "Waiting for MySQL..."
+
+                    kubectl rollout status deployment/techstore-mysql \
+                        -n "$K8S_NAMESPACE" \
+                        --timeout=300s
+
+                    echo "Applying Django Deployment..."
+
+                    kubectl apply -f k8s/django-deployment.yaml \
+                        -n "$K8S_NAMESPACE"
+
+                    echo "Kubernetes resources applied successfully."
                 '''
             }
         }
 
+        // 7. Update Django image
         stage('Update Image') {
             steps {
                 sh '''
+                    set -e
+
                     IMAGE="$DOCKERHUB_USERNAME/$IMAGE_REPO:$IMAGE_TAG"
+
+                    echo "Updating Django image: $IMAGE"
 
                     kubectl set image deployment/$K8S_DEPLOYMENT \
                         $K8S_CONTAINER="$IMAGE" \
                         $K8S_INIT_CONTAINER="$IMAGE" \
                         -n "$K8S_NAMESPACE"
+
+                    echo "Image updated successfully."
                 '''
             }
         }
 
+        // 8. Verify Django rollout
         stage('Rollout Status') {
             steps {
                 sh '''
+                    set -e
+
+                    echo "Waiting for Django deployment..."
+
                     kubectl rollout status deployment/$K8S_DEPLOYMENT \
                         -n "$K8S_NAMESPACE" \
                         --timeout=300s
 
-                    kubectl get pods -n "$K8S_NAMESPACE" -o wide
+                    echo "Checking Kubernetes pods..."
+
+                    kubectl get pods \
+                        -n "$K8S_NAMESPACE" \
+                        -o wide
+
+                    echo "Checking Kubernetes services..."
+
+                    kubectl get services \
+                        -n "$K8S_NAMESPACE"
                 '''
             }
         }
@@ -129,35 +215,64 @@ pipeline {
     post {
 
         success {
-            echo "Deployment successful!"
-            echo "Image: ${DOCKERHUB_USERNAME}/${IMAGE_REPO}:${IMAGE_TAG}"
-            echo "Open http://<EC2-public-IP>:30080"
+            echo '===================================='
+            echo 'TECHSTORE DEPLOYMENT SUCCESSFUL!'
+            echo '===================================='
+
+            echo "Docker Image: ${DOCKERHUB_USERNAME}/${IMAGE_REPO}:${IMAGE_TAG}"
+            echo "Namespace: ${K8S_NAMESPACE}"
+            echo 'Application deployment completed.'
         }
 
         failure {
+            echo '===================================='
+            echo 'TECHSTORE DEPLOYMENT FAILED!'
+            echo '===================================='
+
             script {
                 if (env.DEPLOY_STARTED == 'true') {
-                    echo "Deployment failed. Checking Kubernetes resources."
 
                     sh '''
-                        kubectl get pods -n "$K8S_NAMESPACE" -o wide || true
+                        echo "Checking Kubernetes resources..."
+
+                        kubectl get all -n "$K8S_NAMESPACE" || true
+
+                        echo "Checking PVC..."
+
+                        kubectl get pvc -n "$K8S_NAMESPACE" || true
+
+                        echo "Checking deployment details..."
 
                         kubectl describe deployment/$K8S_DEPLOYMENT \
-                            -n "$K8S_NAMESPACE" | tail -n 30 || true
+                            -n "$K8S_NAMESPACE" || true
+
+                        echo "Checking Django pod logs..."
 
                         kubectl logs deployment/$K8S_DEPLOYMENT \
                             -n "$K8S_NAMESPACE" \
                             --all-containers=true \
                             --tail=50 || true
+
+                        echo "Checking recent events..."
+
+                        kubectl get events \
+                            -n "$K8S_NAMESPACE" \
+                            --sort-by='.lastTimestamp' || true
                     '''
                 } else {
-                    echo 'Pipeline failed before deployment. The running site was not changed.'
+                    echo 'Pipeline failed before Kubernetes deployment.'
                 }
             }
         }
 
+        always {
+            echo '===================================='
+            echo 'PIPELINE EXECUTION COMPLETED'
+            echo '===================================='
+        }
+
         cleanup {
-            echo 'Pipeline execution completed.'
+            sh 'docker image prune -f || true'
         }
     }
 }
