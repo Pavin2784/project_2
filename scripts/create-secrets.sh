@@ -1,4 +1,4 @@
-set -euo pipefail
+kubectl -euo pipefail
 
 SECRET_NAME="techstore-secrets"
 NAMESPACE="techstore"
