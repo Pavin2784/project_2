@@ -1,9 +1,3 @@
-# The TechStore web application.
-# Names used by the Jenkinsfile (keep them identical in both places):
-#   deployment = techstore-django   container = techstore   init container = migrate
-#
-# DOCKERHUB_USERNAME below is replaced by the Jenkins pipeline (or by scripts/deploy-manual.sh)
-# with your real Docker Hub username before the manifest is applied.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -17,7 +11,7 @@ spec:
     type: RollingUpdate
     rollingUpdate:
       maxSurge: 1
-      maxUnavailable: 0     # keep the old pod serving until the new one is ready
+      maxUnavailable: 0     
   selector:
     matchLabels:
       app: techstore-django
@@ -27,8 +21,6 @@ spec:
         app: techstore-django
     spec:
       initContainers:
-        # Controlled deployment step: wait for MySQL, apply migrations, load sample data, create admin.
-        # The app container only starts after this finishes successfully.
         - name: migrate
           image: DOCKERHUB_USERNAME/techstore:v1
           command:
