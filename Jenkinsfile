@@ -147,6 +147,11 @@ pipeline {
                     kubectl apply -f k8s/services.yaml \
                         -n "$K8S_NAMESPACE"
 
+                     echo "Applying Ingress..."
+
+                    kubectl apply -f k8s/ingress.yaml \
+                        -n "$k8S_NAMESPACE"    
+
                     echo "Waiting for MySQL..."
 
                     kubectl rollout status deployment/techstore-mysql \
@@ -163,7 +168,6 @@ pipeline {
             }
         }
 
-        // 7. Update Django image
         stage('Update Image') {
             steps {
                 sh '''
@@ -182,8 +186,7 @@ pipeline {
                 '''
             }
         }
-
-        // 8. Verify Django rollout
+        
         stage('Rollout Status') {
             steps {
                 sh '''
