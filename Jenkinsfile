@@ -150,7 +150,7 @@ pipeline {
                      echo "Applying Ingress..."
 
                     kubectl apply -f k8s/ingress.yaml \
-                        -n "$k8S_NAMESPACE"    
+                        -n "$K8S_NAMESPACE"    
 
                     echo "Waiting for MySQL..."
 
