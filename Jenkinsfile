@@ -8,10 +8,6 @@ pipeline {
         buildDiscarder(logRotator(numToKeepStr: '15'))
     }
 
-    triggers {
-        pollSCM('H/2 * * * *')
-    }
-
     environment {
         DOCKERHUB_USERNAME = 'pavinb'
         IMAGE_REPO         = 'techstore'
